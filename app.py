@@ -129,7 +129,7 @@ TACTICAL_PRESETS = {
 }
 
 PAGES = [
-    "🃏 Complete 4-Pillar Scout Card",
+    "🃏 Complete Scout Card",
     "📊 Executive Scouting Dashboard",
     "🎯 Goalkeeper Deep Dive Profile",
     "📐 Tactical Risk Drivers & Model Validation",
@@ -837,7 +837,7 @@ rankings_df = compute_rankings(
     use_eb_shrinkage=use_eb_shrinkage,
 )
 
-st.title("⚽ Complete 4-Pillar Goalkeeper Scouting Platform")
+st.title("⚽ Goalkeeper Scouting Platform")
 st.caption("Pre-Shot Spatial Positioning (GSAA_pos) + Shot-Stopping Execution + Box Command + Build-Up Distribution | StatsBomb Open Data")
 
 st.markdown(f"""
