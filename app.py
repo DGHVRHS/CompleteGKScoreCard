@@ -127,6 +127,15 @@ TACTICAL_PRESETS = {
     },
 }
 
+PAGES = [
+    "🃏 Complete 4-Pillar Scout Card",
+    "📊 Executive Scouting Dashboard",
+    "🎯 Goalkeeper Deep Dive Profile",
+    "📐 Tactical Risk Drivers & Model Validation",
+    "🧭 Interactive Geometry Simulator",
+    "📥 Export & Download Center",
+]
+
 
 # Initialize session state for sliders
 if "selected_preset" not in st.session_state:
@@ -305,7 +314,7 @@ def compute_rankings(
         + 0.20 * drift_rank_src.rank(pct=True, ascending=False) * 100
     )
 
-    # Pillar 2 Percentile Rank (matches build_complete_gk_scout_model.py 75/25 blend when rebound data exists)
+    # Pillar 2 Percentile Rank
     if "rebound_control_pct" in filtered.columns and filtered["rebound_control_pct"].notna().any():
         if use_eb_shrinkage and {"safe_rebounds", "danger_rebounds"}.issubset(filtered.columns):
             reb_n = (filtered["safe_rebounds"] + filtered["danger_rebounds"]).fillna(0)
@@ -331,7 +340,6 @@ def compute_rankings(
             + w4 * filtered["p4_distribution_pct"].fillna(50.0)
         )
     else:
-        # Shot-Data Mode: normalize P1 and P2 weights so sliders still respond live
         active_sum = w1 + w2
         if active_sum > 0:
             filtered["overall_scout_grade"] = (
@@ -523,7 +531,6 @@ def plot_archetype_quadrant(rankings_df):
                 zorder=3,
             )
 
-    # Annotate top 6 by overall_scout_grade
     top_label = rankings_df.head(6)
     for _, r in top_label.iterrows():
         ax.annotate(
@@ -562,26 +569,18 @@ def plot_geometry_simulator(
     )
     fig.patch.set_facecolor("#ffffff")
 
-    # ------------------------------------------------------------------
     # PANEL 1: StatsBomb Half-Pitch & Angle Bisector Geometry (120 x 80)
-    # ------------------------------------------------------------------
     ax.set_facecolor("#ecfdf5")
 
-    # Outer pitch lines (dynamic X-range so shooter at 70.0 is always visible)
     x_min = min(92.0, float(shot_x) - 6.0)
     ax.plot([x_min, 120.0, 120.0, x_min], [6.0, 6.0, 74.0, 74.0], color="#0f172a", linewidth=1.8)
-    # Penalty area (X: 102-120, Y: 18-62)
     ax.add_patch(patches.Rectangle((102.0, 18.0), 18.0, 44.0, fill=False, edgecolor="#0f172a", linewidth=1.5))
-    # 6-yard box (X: 114-120, Y: 30-50)
     ax.add_patch(patches.Rectangle((114.0, 30.0), 6.0, 20.0, fill=False, edgecolor="#0f172a", linewidth=1.3))
-    # Penalty spot (108, 40) & arc
     ax.scatter([108.0], [40.0], color="#0f172a", s=22, zorder=3)
     arc = patches.Arc((108.0, 40.0), width=20.0, height=20.0, angle=0, theta1=127, theta2=233, color="#0f172a", linewidth=1.3)
     ax.add_patch(arc)
-    # Goal frame (X: 120, Y: 36-44)
     ax.add_patch(patches.Rectangle((120.0, 36.0), 1.8, 8.0, facecolor="#cbd5e1", edgecolor="#0f172a", linewidth=2.2, zorder=4))
 
-    # Exact geometry matching simulator calculations
     p1 = np.array([120.0, 36.0])
     p2 = np.array([120.0, 44.0])
     shot = np.array([float(shot_x), float(shot_y)])
@@ -594,13 +593,11 @@ def plot_geometry_simulator(
     ideal_gk = shot + (((120.0 - depth) - shot_x) / b_vec[0]) * b_vec
     actual_gk = ideal_gk + drift * b_perp
 
-    # Shaded shooting cone
     cone = patches.Polygon([shot, p1, p2], closed=True, facecolor="#0284c7", alpha=0.14, edgecolor="none", zorder=2)
     ax.add_patch(cone)
     ax.plot([shot[0], p1[0]], [shot[1], p1[1]], color="#0284c7", linestyle=":", linewidth=1.3, zorder=3)
     ax.plot([shot[0], p2[0]], [shot[1], p2[1]], color="#0284c7", linestyle=":", linewidth=1.3, zorder=3)
 
-    # True angle bisector
     ax.plot(
         [shot[0], bisector_goal_pt[0]],
         [shot[1], bisector_goal_pt[1]],
@@ -611,7 +608,6 @@ def plot_geometry_simulator(
         zorder=4,
     )
 
-    # Lateral drift offset segment
     if abs(drift) > 0.05:
         ax.plot(
             [ideal_gk[0], actual_gk[0]],
@@ -623,7 +619,6 @@ def plot_geometry_simulator(
             zorder=5,
         )
 
-    # Occluding defenders inside shooting lane
     for i in range(int(occlusion)):
         frac = 0.32 + 0.14 * i
         lat_shift = (-0.55 if i % 2 == 0 else 0.55) * (1.0 + 0.15 * i)
@@ -635,7 +630,6 @@ def plot_geometry_simulator(
             zorder=5,
         )
 
-    # Shooter, Optimal Bisector Spot, and Simulated GK Position
     ax.scatter([shot[0]], [shot[1]], s=155, c="#0f172a", edgecolors="#ffffff", linewidth=1.6, label="Shooter", zorder=6)
     ax.scatter([ideal_gk[0]], [ideal_gk[1]], s=135, facecolors="none", edgecolors="#0284c7", linewidth=2.2, label="Optimal Bisector Spot", zorder=6)
 
@@ -655,9 +649,7 @@ def plot_geometry_simulator(
     ax.set_ylabel("Pitch Y (Yards — Goal Center at 40)", fontweight="bold", color="#0f172a")
     ax.legend(loc="upper left", fontsize=8.0, frameon=True, facecolor="#ffffff")
 
-    # ------------------------------------------------------------------
     # PANEL 2: Exact Logistic Sensitivity Curve (-5.0 to +5.0 yds drift)
-    # ------------------------------------------------------------------
     ax_curve.set_facecolor("#f8fafc")
     drift_grid = np.linspace(-5.0, 5.0, 250)
     logit_base = (0.06 * shot_angle_deg) - (0.14 * shot_dist) - (0.12 * occlusion) + 0.25
@@ -696,20 +688,12 @@ def plot_geometry_simulator(
 # SIDEBAR: NAVIGATION, TACTICAL MODEL PRESETS & CUSTOM WEIGHT SLIDERS
 # ==============================================================================
 st.sidebar.title("⚽ Navigation & Filters")
-page = st.sidebar.radio("Select View:", [
-    "🃏 Scout Card",
-    "📊 Executive Scouting Dashboard",
-    "🎯 Goalkeeper Deep Dive Profile",
-    "📐 Tactical Risk Drivers & Model Validation",
-    "🧭 Interactive Geometry Simulator",
-    "📥 Export & Download Center",
-])
+page = st.sidebar.radio("Select View:", PAGES)
 
 st.sidebar.markdown("---")
 st.sidebar.subheader("🧠 Tactical Model & Pillar Weights")
 st.sidebar.caption("Click a pro soccer tactical system or fine-tune the sliders below. Weights auto-normalize to 100%.")
 
-# Quick-click preset buttons (using on_click callbacks so session state updates cleanly)
 for p_name in TACTICAL_PRESETS.keys():
     btn_type = "primary" if st.session_state.selected_preset == p_name else "secondary"
     st.sidebar.button(
@@ -721,21 +705,18 @@ for p_name in TACTICAL_PRESETS.keys():
         args=(p_name,),
     )
 
-# Custom Weight Sliders
 with st.sidebar.expander("🎚️ Adjust Custom Pillar Weights", expanded=True):
     raw_w1 = st.slider("1. Spatial Positioning (GSAA_pos)", 0, 100, key="w_p1", step=5)
     raw_w2 = st.slider("2. Athletic Shot-Stopping", 0, 100, key="w_p2", step=5)
     raw_w3 = st.slider("3. Box & Space Command", 0, 100, key="w_p3", step=5)
     raw_w4 = st.slider("4. Build-Up & Distribution", 0, 100, key="w_p4", step=5)
 
-# Normalize weights safely to sum to 1.0
 raw_total = raw_w1 + raw_w2 + raw_w3 + raw_w4
 if raw_total == 0:
     norm_weights = (0.25, 0.25, 0.25, 0.25)
 else:
     norm_weights = (raw_w1 / raw_total, raw_w2 / raw_total, raw_w3 / raw_total, raw_w4 / raw_total)
 
-# Detect if user modified sliders away from the selected preset
 matched_preset = "Custom Tactical Model"
 matched_desc = "Custom coach/scout weight configuration."
 for p_name, p_info in TACTICAL_PRESETS.items():
@@ -798,10 +779,9 @@ rankings_df = compute_rankings(
     use_eb_shrinkage=use_eb_shrinkage,
 )
 
-st.title("⚽ Goalkeeper Scouting Platform")
+st.title("⚽ Complete 4-Pillar Goalkeeper Scouting Platform")
 st.caption("Pre-Shot Spatial Positioning (GSAA_pos) + Shot-Stopping Execution + Box Command + Build-Up Distribution | StatsBomb Open Data")
 
-# Active Tactical Lens Banner (Visible across main scouting views)
 st.markdown(f"""
     <div class="tactical-pill">
         <strong>Active Tactical Lens:</strong> {matched_preset} &nbsp;|&nbsp;
@@ -817,7 +797,7 @@ st.markdown(f"""
 # ==============================================================================
 # PAGE 0: COMPLETE 4-PILLAR SCOUT CARD
 # ==============================================================================
-if page == "🃏 Complete 4-Pillar Scout Card":
+if page == PAGES[0]:
     if rankings_df.empty:
         st.warning("No goalkeepers match the current shot or competition filter.")
     else:
@@ -859,17 +839,17 @@ if page == "🃏 Complete 4-Pillar Scout Card":
             _, center_radar_col, _ = st.columns([1, 1.35, 1])
             with center_radar_col:
                 fig = plot_four_pillar_radar(gk_row, comp_row)
-                st.pyplot(fig, width="stretch")
+                st.pyplot(fig)
                 plt.close(fig)
 
-        # Standard Single-Goalkeeper Mode when no comparison goalkeeper is selected
+        # Standard Single-Goalkeeper Mode
         else:
             render_gk_dossier_banner(gk_row, role_tag="360° Recruitment Dossier", compact=False)
 
             left_col, right_col = st.columns([1.15, 1.85])
             with left_col:
                 fig = plot_four_pillar_radar(gk_row, None)
-                st.pyplot(fig, width="stretch")
+                st.pyplot(fig)
                 plt.close(fig)
 
             with right_col:
@@ -879,7 +859,7 @@ if page == "🃏 Complete 4-Pillar Scout Card":
 # ==============================================================================
 # PAGE 1: EXECUTIVE DASHBOARD
 # ==============================================================================
-elif page == "📊 Executive Scouting Dashboard":
+elif page == PAGES[1]:
     st.subheader("League Positional & Tactical Fit Leaderboard")
 
     col1, col2, col3, col4, col5 = st.columns(5)
@@ -898,7 +878,9 @@ elif page == "📊 Executive Scouting Dashboard":
         display_df = rankings_df[rankings_df["archetype"].isin(archetype_filter)]
 
         if not display_df.empty:
-            st.pyplot(plot_archetype_quadrant(display_df))
+            fig_quad = plot_archetype_quadrant(display_df)
+            st.pyplot(fig_quad)
+            plt.close(fig_quad)
 
         show_cols = [
             "goalkeeper", "archetype", "overall_scout_grade", "matches_played", "shots_faced",
@@ -914,7 +896,7 @@ elif page == "📊 Executive Scouting Dashboard":
 # ==============================================================================
 # PAGE 2: GOALKEEPER DEEP DIVE PROFILE
 # ==============================================================================
-elif page == "🎯 Goalkeeper Deep Dive Profile":
+elif page == PAGES[2]:
     if not rankings_df.empty:
         selected_gk = st.selectbox("Select Goalkeeper:", rankings_df["goalkeeper"].tolist())
         gk_data = df[df["goalkeeper"] == selected_gk].copy()
@@ -949,6 +931,7 @@ elif page == "🎯 Goalkeeper Deep Dive Profile":
             ax.set_title(f"Shot & Positioning Map: {selected_gk}", fontweight="bold")
             ax.legend(loc="upper left", fontsize=8.5)
             st.pyplot(fig)
+            plt.close(fig)
 
         with col_p2:
             gk_zone = gk_data.groupby("angle_zone").agg(
@@ -966,7 +949,7 @@ elif page == "🎯 Goalkeeper Deep Dive Profile":
 # ==============================================================================
 # PAGE 3: TACTICAL RISK DRIVERS & MODEL VALIDATION
 # ==============================================================================
-elif page == "📐 Tactical Risk Drivers & Model Validation":
+elif page == PAGES[3]:
     st.subheader("Tactical Risk Drivers & Out-of-Fold Validation")
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("ROC AUC (OOF)", "0.807")
@@ -993,7 +976,7 @@ elif page == "📐 Tactical Risk Drivers & Model Validation":
 # ==============================================================================
 # PAGE 4: INTERACTIVE GEOMETRY SIMULATOR
 # ==============================================================================
-elif page == "🧭 Interactive Geometry Simulator":
+elif page == PAGES[4]:
     st.subheader("Interactive Angle Bisector & Positional xG Simulator")
     st.caption(
         "Real-time analytical logistic sensitivity surface for exploring how bisector drift, depth, and defender occlusion "
@@ -1029,7 +1012,6 @@ elif page == "🧭 Interactive Geometry Simulator":
     logit_pos = logit_base + drift_pen + depth_pen
     pos_xg = 1.0 / (1.0 + np.exp(-logit_pos))
 
-    # Isolated component impacts & geometric coverage benchmarks
     xg_drift_only = 1.0 / (1.0 + np.exp(-(logit_base + drift_pen)))
     xg_depth_only = 1.0 / (1.0 + np.exp(-(logit_base + depth_pen)))
     gsaa_pos = base_xg - pos_xg
@@ -1039,7 +1021,7 @@ elif page == "🧭 Interactive Geometry Simulator":
     gk_dist_from_shooter = max(np.dot(ideal_gk - shot, b_vec), 0.5)
     cone_half_width = gk_dist_from_shooter * np.tan(np.radians(shot_angle_deg / 2.0))
     cone_full_width = 2.0 * cone_half_width
-    gk_reach_half = 1.35  # ~2.7-yard lateral dive span
+    gk_reach_half = 1.35
 
     def calc_cone_coverage(lat_offset):
         c_left = max(-cone_half_width, lat_offset - gk_reach_half)
@@ -1060,7 +1042,6 @@ elif page == "🧭 Interactive Geometry Simulator":
         align_tier = "Severe Drift (>2.0y)"
         align_delta_color = "inverse"
 
-    # Row 1: Core Probability & Positioning Benchmarks
     m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric(
         "Baseline Pre-Shot xG",
@@ -1090,7 +1071,6 @@ elif page == "🧭 Interactive Geometry Simulator":
         delta=f"{cov_diff:+.1f}% vs. bisector",
     )
 
-    # Row 2: Risk Decomposition & Shot Context
     d1, d2, d3 = st.columns(3)
     d1.metric(
         "Lateral Drift xG Impact",
@@ -1130,7 +1110,7 @@ elif page == "🧭 Interactive Geometry Simulator":
 # ==============================================================================
 # PAGE 5: EXPORT CENTER
 # ==============================================================================
-elif page == "📥 Export & Download Center":
+elif page == PAGES[5]:
     st.subheader("Export Tactical-Weighted Scout Card & Datasets")
     if not rankings_df.empty:
         safe_preset = matched_preset.lower().replace(" ", "_").replace("/", "_").replace("(", "").replace(")", "")
