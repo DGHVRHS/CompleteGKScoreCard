@@ -1,4 +1,5 @@
 import os
+import altair as alt
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -128,7 +129,7 @@ TACTICAL_PRESETS = {
 }
 
 PAGES = [
-    "🃏 Complete Scout Card",
+    "🃏 Complete 4-Pillar Scout Card",
     "📊 Executive Scouting Dashboard",
     "🎯 Goalkeeper Deep Dive Profile",
     "📐 Tactical Risk Drivers & Model Validation",
@@ -508,48 +509,105 @@ def plot_four_pillar_radar(gk_row, comp_row=None):
     return fig
 
 
-def plot_archetype_quadrant(rankings_df):
-    fig, ax = plt.subplots(figsize=(9.5, 4.8))
-    fig.patch.set_facecolor("#ffffff")
-    ax.set_facecolor("#f8fafc")
+def build_interactive_quadrant(rankings_df, spotlight_gks=None):
+    cols = [
+        "goalkeeper", "archetype", "gsaa_pos_per_100", "reflex_gsaa_per_100",
+        "shots_faced", "matches_played", "overall_scout_grade", "net_gsaa", "optimal_align_pct",
+    ]
+    plot_df = rankings_df[cols].copy()
+    for num_col in ["gsaa_pos_per_100", "reflex_gsaa_per_100", "overall_scout_grade", "net_gsaa", "optimal_align_pct"]:
+        plot_df[num_col] = pd.to_numeric(plot_df[num_col], errors="coerce").fillna(0.0).round(2)
+    plot_df["shots_faced"] = pd.to_numeric(plot_df["shots_faced"], errors="coerce").fillna(0).astype(int)
+    plot_df["matches_played"] = pd.to_numeric(plot_df["matches_played"], errors="coerce").fillna(0).astype(int)
 
-    ax.axvline(0.0, color="#94a3b8", linestyle="--", linewidth=1.2, zorder=1)
-    ax.axhline(0.0, color="#94a3b8", linestyle="--", linewidth=1.2, zorder=1)
+    if spotlight_gks:
+        plot_df["is_spotlight"] = plot_df["goalkeeper"].isin(spotlight_gks)
+    else:
+        top_names = set(plot_df.head(6)["goalkeeper"])
+        plot_df["is_spotlight"] = plot_df["goalkeeper"].isin(top_names)
 
-    for arch, (color, _) in ARCHETYPE_DESCRIPTIONS.items():
-        sub = rankings_df[rankings_df["archetype"] == arch]
-        if not sub.empty:
-            ax.scatter(
-                sub["gsaa_pos_per_100"],
-                sub["reflex_gsaa_per_100"],
-                c=color,
-                s=np.clip(sub["shots_faced"] * 0.28, 35, 180),
-                alpha=0.78,
-                edgecolors="#ffffff",
-                linewidth=0.8,
-                label=f"{arch} ({len(sub)})",
-                zorder=3,
-            )
+    records = plot_df.to_dict(orient="records")
+    spot_records = plot_df[plot_df["is_spotlight"]].to_dict(orient="records")
 
-    top_label = rankings_df.head(6)
-    for _, r in top_label.iterrows():
-        ax.annotate(
-            r["goalkeeper"],
-            (r["gsaa_pos_per_100"], r["reflex_gsaa_per_100"]),
-            xytext=(5, 4),
-            textcoords="offset points",
-            fontsize=8,
-            fontweight="bold",
-            color="#0f172a",
-            zorder=4,
+    if hasattr(alt, "selection_point"):
+        archetype_sel = alt.selection_point(fields=["archetype"], bind="legend")
+    else:
+        archetype_sel = alt.selection_multi(fields=["archetype"], bind="legend")
+
+    domain_order = [a for a in ARCHETYPE_DESCRIPTIONS.keys() if a in plot_df["archetype"].unique()]
+    color_range = [ARCHETYPE_DESCRIPTIONS[a][0] for a in domain_order]
+
+    vline = (
+        alt.Chart(alt.Data(values=[{"x": 0.0}]))
+        .mark_rule(color="#94a3b8", strokeDash=[5, 5], strokeWidth=1.4)
+        .encode(x="x:Q")
+    )
+    hline = (
+        alt.Chart(alt.Data(values=[{"y": 0.0}]))
+        .mark_rule(color="#94a3b8", strokeDash=[5, 5], strokeWidth=1.4)
+        .encode(y="y:Q")
+    )
+
+    points = (
+        alt.Chart(alt.Data(values=records))
+        .mark_circle(stroke="#ffffff", strokeWidth=1.2)
+        .encode(
+            x=alt.X(
+                "gsaa_pos_per_100:Q",
+                title="Pre-Shot Spatial Positioning: Positional GSAA / 100 Shots",
+            ),
+            y=alt.Y(
+                "reflex_gsaa_per_100:Q",
+                title="Post-Shot Execution: Reflex GSAA / 100 Shots",
+            ),
+            size=alt.Size(
+                "shots_faced:Q",
+                title="Shots Faced",
+                scale=alt.Scale(range=[70, 420]),
+                legend=alt.Legend(orient="bottom"),
+            ),
+            color=alt.Color(
+                "archetype:N",
+                title="Goalkeeper Archetype (Click Legend to Highlight)",
+                scale=alt.Scale(domain=domain_order, range=color_range),
+                legend=alt.Legend(orient="top"),
+            ),
+            opacity=alt.condition(archetype_sel, alt.value(0.86), alt.value(0.10)),
+            tooltip=[
+                alt.Tooltip("goalkeeper:N", title="Goalkeeper"),
+                alt.Tooltip("archetype:N", title="Archetype"),
+                alt.Tooltip("overall_scout_grade:Q", title="Tactical Fit Grade", format=".1f"),
+                alt.Tooltip("gsaa_pos_per_100:Q", title="Positional GSAA / 100", format="+.2f"),
+                alt.Tooltip("reflex_gsaa_per_100:Q", title="Reflex GSAA / 100", format="+.2f"),
+                alt.Tooltip("net_gsaa:Q", title="Net Total GSAA", format="+.2f"),
+                alt.Tooltip("optimal_align_pct:Q", title="Optimal Align %", format=".1f"),
+                alt.Tooltip("shots_faced:Q", title="Shots Faced", format=","),
+                alt.Tooltip("matches_played:Q", title="Matches Played", format=","),
+            ],
         )
+    )
+    points = points.add_params(archetype_sel) if hasattr(points, "add_params") else points.add_selection(archetype_sel)
 
-    ax.set_xlabel("Pre-Shot Spatial Positioning: Positional GSAA / 100 Shots", fontweight="bold", color="#0f172a")
-    ax.set_ylabel("Post-Shot Execution: Reflex GSAA / 100 Shots", fontweight="bold", color="#0f172a")
-    ax.set_title("Goalkeeper Archetype Quadrant Map (Bubble Size = Shots Faced)", fontweight="bold", color="#0f172a")
-    ax.grid(True, linestyle=":", alpha=0.45, color="#cbd5e1")
-    ax.legend(loc="lower left", fontsize=8.5, frameon=True, facecolor="#ffffff")
-    return fig
+    labels = (
+        alt.Chart(alt.Data(values=spot_records))
+        .mark_text(align="left", baseline="middle", dx=8, dy=-6, fontSize=11, fontWeight="bold", color="#0f172a")
+        .encode(
+            x="gsaa_pos_per_100:Q",
+            y="reflex_gsaa_per_100:Q",
+            text="goalkeeper:N",
+            opacity=alt.condition(archetype_sel, alt.value(1.0), alt.value(0.10)),
+        )
+    )
+
+    chart = (
+        (vline + hline + points + labels)
+        .properties(
+            height=470,
+            title="Goalkeeper Archetype Quadrant Map (Hover Points · Click Legend · Scroll to Zoom)",
+        )
+        .interactive()
+    )
+    return chart
 
 
 def plot_geometry_simulator(
@@ -779,7 +837,7 @@ rankings_df = compute_rankings(
     use_eb_shrinkage=use_eb_shrinkage,
 )
 
-st.title("⚽ Goalkeeper Scouting Platform")
+st.title("⚽ Complete 4-Pillar Goalkeeper Scouting Platform")
 st.caption("Pre-Shot Spatial Positioning (GSAA_pos) + Shot-Stopping Execution + Box Command + Build-Up Distribution | StatsBomb Open Data")
 
 st.markdown(f"""
@@ -813,7 +871,6 @@ if page == PAGES[0]:
         gk_row = rankings_df[rankings_df["goalkeeper"] == selected_gk].iloc[0]
         comp_row = rankings_df[rankings_df["goalkeeper"] == compare_gk].iloc[0] if compare_gk != "None" else None
 
-        # Split-Screen Comparison Mode when a second goalkeeper is selected
         if comp_row is not None:
             split_left, split_right = st.columns(2, gap="large")
 
@@ -842,7 +899,6 @@ if page == PAGES[0]:
                 st.pyplot(fig)
                 plt.close(fig)
 
-        # Standard Single-Goalkeeper Mode
         else:
             render_gk_dossier_banner(gk_row, role_tag="360° Recruitment Dossier", compact=False)
 
@@ -870,17 +926,41 @@ elif page == PAGES[1]:
     col5.metric("Over-Extension Rate", f"{(df['gk_depth'] > 3.0).mean()*100:.1f}%" if not df.empty else "N/A")
 
     if not rankings_df.empty:
-        archetype_filter = st.multiselect(
-            "Filter Leaderboard by Goalkeeper Archetype:",
-            options=["Complete Elite", "Tactical Organizer", "Athletic Rescuer", "High-Risk Target"],
-            default=["Complete Elite", "Tactical Organizer", "Athletic Rescuer", "High-Risk Target"],
+        f_col1, f_col2 = st.columns([1.3, 1.2])
+        with f_col1:
+            archetype_filter = st.multiselect(
+                "Filter by Goalkeeper Archetype:",
+                options=["Complete Elite", "Tactical Organizer", "Athletic Rescuer", "High-Risk Target"],
+                default=["Complete Elite", "Tactical Organizer", "Athletic Rescuer", "High-Risk Target"],
+            )
+
+        arch_filtered_df = rankings_df[rankings_df["archetype"].isin(archetype_filter)].copy()
+
+        with f_col2:
+            available_gks = sorted(arch_filtered_df["goalkeeper"].unique().tolist())
+            spotlight_gks = st.multiselect(
+                "Spotlight Specific Goalkeepers (Labels & Filter):",
+                options=available_gks,
+                default=[],
+                placeholder="Leave blank to label top 6, or pick goalkeepers...",
+            )
+
+        isolate_spotlight = False
+        if spotlight_gks:
+            isolate_spotlight = st.checkbox(
+                f"Show only selected {len(spotlight_gks)} goalkeeper(s) on chart & leaderboard",
+                value=False,
+            )
+
+        display_df = (
+            arch_filtered_df[arch_filtered_df["goalkeeper"].isin(spotlight_gks)]
+            if (spotlight_gks and isolate_spotlight)
+            else arch_filtered_df
         )
-        display_df = rankings_df[rankings_df["archetype"].isin(archetype_filter)]
 
         if not display_df.empty:
-            fig_quad = plot_archetype_quadrant(display_df)
-            st.pyplot(fig_quad)
-            plt.close(fig_quad)
+            quad_chart = build_interactive_quadrant(display_df, spotlight_gks=spotlight_gks)
+            st.altair_chart(quad_chart, width="stretch")
 
         show_cols = [
             "goalkeeper", "archetype", "overall_scout_grade", "matches_played", "shots_faced",
