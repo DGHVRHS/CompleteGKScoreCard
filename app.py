@@ -129,7 +129,7 @@ TACTICAL_PRESETS = {
 }
 
 PAGES = [
-    "🃏 Complete Scout Card",
+    "🃏 Scout Card",
     "📊 Executive Scouting Dashboard",
     "🎯 Goalkeeper Deep Dive Profile",
     "📐 Tactical Risk Drivers & Model Validation",
@@ -520,6 +520,11 @@ def build_interactive_quadrant(rankings_df, spotlight_gks=None):
     plot_df["shots_faced"] = pd.to_numeric(plot_df["shots_faced"], errors="coerce").fillna(0).astype(int)
     plot_df["matches_played"] = pd.to_numeric(plot_df["matches_played"], errors="coerce").fillna(0).astype(int)
 
+    # Give y-axis 2 additional units of headroom above and below data range
+    y_min = float(plot_df["reflex_gsaa_per_100"].min()) - 2.0
+    y_max = float(plot_df["reflex_gsaa_per_100"].max()) + 2.0
+    y_scale = alt.Scale(domain=[y_min, y_max])
+
     if spotlight_gks:
         plot_df["is_spotlight"] = plot_df["goalkeeper"].isin(spotlight_gks)
     else:
@@ -545,7 +550,7 @@ def build_interactive_quadrant(rankings_df, spotlight_gks=None):
     hline = (
         alt.Chart(alt.Data(values=[{"y": 0.0}]))
         .mark_rule(color="#94a3b8", strokeDash=[5, 5], strokeWidth=1.4)
-        .encode(y="y:Q")
+        .encode(y=alt.Y("y:Q", scale=y_scale))
     )
 
     points = (
@@ -559,6 +564,7 @@ def build_interactive_quadrant(rankings_df, spotlight_gks=None):
             y=alt.Y(
                 "reflex_gsaa_per_100:Q",
                 title="Post-Shot Execution: Reflex GSAA / 100 Shots",
+                scale=y_scale,
             ),
             size=alt.Size(
                 "shots_faced:Q",
@@ -593,7 +599,7 @@ def build_interactive_quadrant(rankings_df, spotlight_gks=None):
         .mark_text(align="left", baseline="middle", dx=8, dy=-6, fontSize=11, fontWeight="bold", color="#0f172a")
         .encode(
             x="gsaa_pos_per_100:Q",
-            y="reflex_gsaa_per_100:Q",
+            y=alt.Y("reflex_gsaa_per_100:Q", scale=y_scale),
             text="goalkeeper:N",
             opacity=alt.condition(archetype_sel, alt.value(1.0), alt.value(0.10)),
         )
