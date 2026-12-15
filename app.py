@@ -3,6 +3,7 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+import matplotlib.patches as patches
 from scipy.stats import zscore
 
 st.set_page_config(
@@ -433,6 +434,153 @@ def plot_archetype_quadrant(rankings_df):
     return fig
 
 
+def plot_geometry_simulator(
+    shot_x,
+    shot_y,
+    depth,
+    drift,
+    occlusion,
+    shot_dist,
+    shot_angle_deg,
+    bisector_error,
+    base_xg,
+    pos_xg,
+):
+    fig, (ax, ax_curve) = plt.subplots(
+        1, 2, figsize=(12.6, 5.4), gridspec_kw={"width_ratios": [1.35, 1.0]}
+    )
+    fig.patch.set_facecolor("#ffffff")
+
+    # ------------------------------------------------------------------
+    # PANEL 1: StatsBomb Half-Pitch & Angle Bisector Geometry (120 x 80)
+    # ------------------------------------------------------------------
+    ax.set_facecolor("#ecfdf5")
+
+    # Outer pitch lines (dynamic X-range so shooter at 70.0 is always visible)
+    x_min = min(92.0, float(shot_x) - 6.0)
+    ax.plot([x_min, 120.0, 120.0, x_min], [6.0, 6.0, 74.0, 74.0], color="#0f172a", linewidth=1.8)
+    # Penalty area (X: 102-120, Y: 18-62)
+    ax.add_patch(patches.Rectangle((102.0, 18.0), 18.0, 44.0, fill=False, edgecolor="#0f172a", linewidth=1.5))
+    # 6-yard box (X: 114-120, Y: 30-50)
+    ax.add_patch(patches.Rectangle((114.0, 30.0), 6.0, 20.0, fill=False, edgecolor="#0f172a", linewidth=1.3))
+    # Penalty spot (108, 40) & arc
+    ax.scatter([108.0], [40.0], color="#0f172a", s=22, zorder=3)
+    arc = patches.Arc((108.0, 40.0), width=20.0, height=20.0, angle=0, theta1=127, theta2=233, color="#0f172a", linewidth=1.3)
+    ax.add_patch(arc)
+    # Goal frame (X: 120, Y: 36-44)
+    ax.add_patch(patches.Rectangle((120.0, 36.0), 1.8, 8.0, facecolor="#cbd5e1", edgecolor="#0f172a", linewidth=2.2, zorder=4))
+
+    # Exact geometry matching simulator calculations
+    p1 = np.array([120.0, 36.0])
+    p2 = np.array([120.0, 44.0])
+    shot = np.array([float(shot_x), float(shot_y)])
+    v1, v2 = p1 - shot, p2 - shot
+    u1, u2 = v1 / np.linalg.norm(v1), v2 / np.linalg.norm(v2)
+    b_vec = (u1 + u2) / np.linalg.norm(u1 + u2)
+    b_perp = np.array([-b_vec[1], b_vec[0]])
+
+    bisector_goal_pt = shot + ((120.0 - shot_x) / b_vec[0]) * b_vec
+    ideal_gk = shot + (((120.0 - depth) - shot_x) / b_vec[0]) * b_vec
+    actual_gk = ideal_gk + drift * b_perp
+
+    # Shaded shooting cone
+    cone = patches.Polygon([shot, p1, p2], closed=True, facecolor="#0284c7", alpha=0.14, edgecolor="none", zorder=2)
+    ax.add_patch(cone)
+    ax.plot([shot[0], p1[0]], [shot[1], p1[1]], color="#0284c7", linestyle=":", linewidth=1.3, zorder=3)
+    ax.plot([shot[0], p2[0]], [shot[1], p2[1]], color="#0284c7", linestyle=":", linewidth=1.3, zorder=3)
+
+    # True angle bisector
+    ax.plot(
+        [shot[0], bisector_goal_pt[0]],
+        [shot[1], bisector_goal_pt[1]],
+        color="#0284c7",
+        linestyle="--",
+        linewidth=1.8,
+        label="True Angle Bisector",
+        zorder=4,
+    )
+
+    # Lateral drift offset segment
+    if abs(drift) > 0.05:
+        ax.plot(
+            [ideal_gk[0], actual_gk[0]],
+            [ideal_gk[1], actual_gk[1]],
+            color="#dc2626",
+            linestyle="-",
+            linewidth=2.2,
+            label=f"Lateral Drift ({drift:+.2f} yds)",
+            zorder=5,
+        )
+
+    # Occluding defenders inside shooting lane
+    for i in range(int(occlusion)):
+        frac = 0.32 + 0.14 * i
+        lat_shift = (-0.55 if i % 2 == 0 else 0.55) * (1.0 + 0.15 * i)
+        def_pt = shot + frac * (ideal_gk - shot) + lat_shift * b_perp
+        ax.scatter(
+            [def_pt[0]], [def_pt[1]],
+            s=115, c="#64748b", edgecolors="#ffffff", linewidth=1.4,
+            label="Occluding Defender" if i == 0 else "",
+            zorder=5,
+        )
+
+    # Shooter, Optimal Bisector Spot, and Simulated GK Position
+    ax.scatter([shot[0]], [shot[1]], s=155, c="#0f172a", edgecolors="#ffffff", linewidth=1.6, label="Shooter", zorder=6)
+    ax.scatter([ideal_gk[0]], [ideal_gk[1]], s=135, facecolors="none", edgecolors="#0284c7", linewidth=2.2, label="Optimal Bisector Spot", zorder=6)
+
+    gk_color = "#059669" if bisector_error <= 0.25 else ("#d97706" if bisector_error <= 2.0 else "#dc2626")
+    ax.scatter([actual_gk[0]], [actual_gk[1]], s=175, c=gk_color, edgecolors="#ffffff", linewidth=1.8, label="Simulated GK Position", zorder=7)
+
+    ax.set_title(
+        f"Angle: {shot_angle_deg:.1f}° | Dist: {shot_dist:.1f} yds | Bisector Error: {bisector_error:.2f} yds",
+        fontweight="bold",
+        color="#0f172a",
+        pad=10,
+    )
+    ax.set_xlim(x_min, 123.0)
+    ax.set_ylim(6.0, 74.0)
+    ax.set_aspect("equal")
+    ax.set_xlabel("Pitch X (Yards — Goal Line at 120)", fontweight="bold", color="#0f172a")
+    ax.set_ylabel("Pitch Y (Yards — Goal Center at 40)", fontweight="bold", color="#0f172a")
+    ax.legend(loc="upper left", fontsize=8.0, frameon=True, facecolor="#ffffff")
+
+    # ------------------------------------------------------------------
+    # PANEL 2: Exact Logistic Sensitivity Curve (-5.0 to +5.0 yds drift)
+    # ------------------------------------------------------------------
+    ax_curve.set_facecolor("#f8fafc")
+    drift_grid = np.linspace(-5.0, 5.0, 250)
+    logit_base = (0.06 * shot_angle_deg) - (0.14 * shot_dist) - (0.12 * occlusion) + 0.25
+    depth_pen = 0.10 * (max(0.0, depth - 3.0) ** 2)
+
+    prob_grid = []
+    for d_val in drift_grid:
+        cand_gk = ideal_gk + d_val * b_perp
+        cand_w = cand_gk - shot
+        cand_err = abs(cand_w[0] * b_vec[1] - cand_w[1] * b_vec[0])
+        cand_logit = logit_base + 0.25 * (cand_err ** 1.5) + depth_pen
+        prob_grid.append(1.0 / (1.0 + np.exp(-cand_logit)))
+    prob_grid = np.array(prob_grid)
+
+    ax_curve.plot(drift_grid, prob_grid, color="#0284c7", linewidth=2.4, label="Simulated Positional P(Goal)")
+    ax_curve.axhline(base_xg, color="#64748b", linestyle=":", linewidth=1.4, label=f"Baseline Pre-Shot xG ({base_xg:.3f})")
+    ax_curve.axvspan(-0.25, 0.25, color="#059669", alpha=0.12, label="Optimal Alignment (±0.25y)")
+    ax_curve.scatter(
+        [drift], [pos_xg],
+        color=gk_color, s=115, zorder=5, edgecolors="#ffffff", linewidth=1.5,
+        label=f"Current GK ({pos_xg:.3f})",
+    )
+
+    ax_curve.set_title("Positional P(Goal) Sensitivity vs. Lateral Drift", fontweight="bold", color="#0f172a", pad=10)
+    ax_curve.set_xlabel("GK Lateral Drift off Bisector (Yards)", fontweight="bold", color="#0f172a")
+    ax_curve.set_ylabel("Simulated Positional P(Goal)", fontweight="bold", color="#0f172a")
+    ax_curve.set_ylim(0.0, min(1.0, max(0.65, float(np.max(prob_grid)) * 1.12)))
+    ax_curve.grid(True, linestyle=":", alpha=0.5, color="#cbd5e1")
+    ax_curve.legend(loc="upper center", fontsize=8.0, frameon=True, facecolor="#ffffff")
+
+    plt.tight_layout()
+    return fig
+
+
 # ==============================================================================
 # SIDEBAR: NAVIGATION, TACTICAL MODEL PRESETS & CUSTOM WEIGHT SLIDERS
 # ==============================================================================
@@ -812,6 +960,21 @@ elif page == "🧭 Interactive Geometry Simulator":
     logit_pos = logit_base + 0.25 * (bisector_error ** 1.5) + 0.10 * (max(0.0, depth - 3.0) ** 2)
     pos_xg = 1.0 / (1.0 + np.exp(-logit_pos))
     st.metric("Simulated Positional P(Goal)", f"{pos_xg:.3f}", delta=f"{base_xg - pos_xg:+.3f} GSAA_pos")
+
+    fig_sim = plot_geometry_simulator(
+        shot_x=shot_x,
+        shot_y=shot_y,
+        depth=depth,
+        drift=drift,
+        occlusion=occlusion,
+        shot_dist=shot_dist,
+        shot_angle_deg=shot_angle_deg,
+        bisector_error=bisector_error,
+        base_xg=base_xg,
+        pos_xg=pos_xg,
+    )
+    st.pyplot(fig_sim)
+    plt.close(fig_sim)
 
 
 # ==============================================================================
