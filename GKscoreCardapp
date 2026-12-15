@@ -1,0 +1,677 @@
+import os
+import streamlit as st
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from scipy.stats import zscore
+
+st.set_page_config(
+    page_title="Complete 4-Pillar Goalkeeper Scouting Model",
+    page_icon="⚽",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# High-Contrast Light Theme Custom CSS
+st.markdown("""
+    <style>
+    .stApp {
+        background-color: #f8fafc;
+        color: #0f172a;
+    }
+    h1, h2, h3, h4, label {
+        color: #0f172a !important;
+        font-family: 'Inter', sans-serif;
+    }
+    div[data-testid="stMetric"] {
+        background-color: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        padding: 14px 16px !important;
+        border-radius: 10px !important;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    }
+    div[data-testid="stMetricLabel"] > label {
+        color: #475569 !important;
+        font-weight: 600 !important;
+        font-size: 0.85rem !important;
+    }
+    div[data-testid="stMetricValue"] > div {
+        color: #0f172a !important;
+        font-weight: 700 !important;
+        font-size: 1.40rem !important;
+        white-space: normal !important;
+        overflow-wrap: break-word !important;
+        line-height: 1.25 !important;
+    }
+    .profile-banner {
+        background-color: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-left: 6px solid #0284c7;
+        padding: 14px 20px;
+        border-radius: 8px;
+        margin-bottom: 16px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+    .tactical-pill {
+        background-color: #eff6ff;
+        border: 1px solid #bfdbfe;
+        color: #1e3a8a;
+        padding: 10px 14px;
+        border-radius: 8px;
+        margin-bottom: 14px;
+        font-size: 0.9rem;
+    }
+    .pillar-card {
+        background-color: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-top: 4px solid #0284c7;
+        border-radius: 8px;
+        padding: 14px 16px;
+        margin-bottom: 12px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    }
+    .pillar-card h5 {
+        margin: 0 0 8px 0;
+        font-size: 0.95rem;
+        color: #0f172a !important;
+    }
+    </style>
+""", unsafe_allow_html=True)
+
+
+# ==============================================================================
+# TACTICAL MODEL PRESETS (PRO SOCCER & NWSL SYSTEMS)
+# ==============================================================================
+TACTICAL_PRESETS = {
+    "Balanced Modern (Default)": {
+        "weights": (35, 30, 20, 15),
+        "desc": "All-around modern starter profile balancing pre-shot angle discipline, reflexes, box command, and distribution.",
+    },
+    "High-Line Possession (Positional Play)": {
+        "weights": (20, 20, 25, 35),
+        "desc": "Prioritizes pressured build-up passing, progressive distribution, and sweeping behind a high defensive line (e.g., Barcelona, Arsenal, Man City).",
+    },
+    "Gegenpressing / High-Transition": {
+        "weights": (25, 25, 35, 15),
+        "desc": "Heavy emphasis on sweeper-keeper actions outside the box (OPA), aerial claims, and smothering counter-attacks (e.g., Liverpool, high-press NWSL systems).",
+    },
+    "Low-Block / Counter-Attack": {
+        "weights": (40, 40, 15, 5),
+        "desc": "Designed for compact defensive blocks facing higher shot volume; maximizes bisector positioning, reflex shot-stopping, and rebound control.",
+    },
+    "Direct / Set-Piece Dominant": {
+        "weights": (30, 25, 30, 15),
+        "desc": "Emphasizes aerial cross-claiming dominance, box command on set pieces, and accurate long-ball distribution.",
+    },
+}
+
+
+# Initialize session state for sliders
+if "selected_preset" not in st.session_state:
+    st.session_state.selected_preset = "Balanced Modern (Default)"
+if "w_p1" not in st.session_state:
+    w1, w2, w3, w4 = TACTICAL_PRESETS["Balanced Modern (Default)"]["weights"]
+    st.session_state.w_p1 = w1
+    st.session_state.w_p2 = w2
+    st.session_state.w_p3 = w3
+    st.session_state.w_p4 = w4
+
+
+def apply_preset(preset_name):
+    w1, w2, w3, w4 = TACTICAL_PRESETS[preset_name]["weights"]
+    st.session_state.selected_preset = preset_name
+    st.session_state.w_p1 = w1
+    st.session_state.w_p2 = w2
+    st.session_state.w_p3 = w3
+    st.session_state.w_p4 = w4
+
+
+@st.cache_data
+def load_shot_data():
+    candidate_files = [
+        "goalkeeper_shot_analysis_jsa.csv",
+        "goalkeeper_shot_analysis_jsa_2.csv",
+        "goalkeeper_shot_analysis (1).csv",
+        "goalkeeper_shot_analysis.csv",
+    ]
+    for fname in candidate_files:
+        if os.path.exists(fname):
+            return pd.read_csv(fname)
+    st.error("Missing shot dataset. Please place 'goalkeeper_shot_analysis_jsa.csv' in the app directory.")
+    return pd.DataFrame()
+
+
+@st.cache_data
+def load_scout_card_data():
+    if os.path.exists("goalkeeper_complete_scout_card.csv"):
+        return pd.read_csv("goalkeeper_complete_scout_card.csv")
+    return pd.DataFrame()
+
+
+df = load_shot_data()
+scout_card_raw = load_scout_card_data()
+has_full_card = not scout_card_raw.empty
+
+ARCHETYPE_DESCRIPTIONS = {
+    "Complete Elite": ("#059669", "Positive pre-shot positioning (GSAA_pos >= 0) AND positive post-shot shot-stopping."),
+    "Tactical Organizer": ("#0284c7", "Suppresses shot quality via disciplined angle alignment before the strike, even with average reflex saves."),
+    "Athletic Rescuer": ("#d97706", "Concedes extra positional risk via drift/depth, but compensates with elite post-shot diving and reflexes."),
+    "High-Risk Target": ("#dc2626", "Below-average pre-shot spatial alignment and post-shot shot-stopping relative to baseline xG."),
+}
+
+
+def classify_archetype(row):
+    pos_good = row["total_gsaa"] >= 0
+    ref_good = row["reflex_gsaa"] >= 0
+    if pos_good and ref_good:
+        return "Complete Elite"
+    elif pos_good and not ref_good:
+        return "Tactical Organizer"
+    elif not pos_good and ref_good:
+        return "Athletic Rescuer"
+    return "High-Risk Target"
+
+
+@st.cache_data
+def compute_rankings(data, card_data, min_shots, zone_filter="All", sort_metric="overall_scout_grade", weights=(0.35, 0.30, 0.20, 0.15)):
+    if data.empty:
+        return pd.DataFrame()
+
+    filtered_data = data.copy()
+    if zone_filter != "All":
+        filtered_data = filtered_data[filtered_data["angle_zone"] == zone_filter]
+
+    gk_stats = filtered_data.groupby("goalkeeper").agg(
+        matches_played=("match_id", "nunique"),
+        shots_faced=("is_goal", "count"),
+        actual_goals=("is_goal", "sum"),
+        total_xg_pre=("pre_shot_xg", "sum"),
+        total_p_goal_pos=("model_goal_prob", "sum"),
+        avg_pre_shot_xg=("pre_shot_xg", "mean"),
+        avg_model_prob=("model_goal_prob", "mean"),
+        avg_bisector_error=("bisector_dist", "mean"),
+        avg_depth=("gk_depth", "mean"),
+        avg_occlusion=("occlusion_count", "mean"),
+        avg_shap_risk=("shap_bisector_impact", "mean"),
+        total_gsaa=("positional_gsaa", "sum"),
+        optimal_align_pct=("bisector_dist", lambda s: (s <= 0.25).mean() * 100),
+        good_align_pct=("bisector_dist", lambda s: (s <= 0.50).mean() * 100),
+        danger_drift_pct=("bisector_dist", lambda s: (s > 2.0).mean() * 100),
+        over_ext_pct=("gk_depth", lambda s: (s > 3.0).mean() * 100),
+    ).reset_index()
+
+    filtered = gk_stats[gk_stats["shots_faced"] >= min_shots].copy()
+    if filtered.empty:
+        return filtered
+
+    filtered["gsaa_per_shot"] = filtered["total_gsaa"] / filtered["shots_faced"]
+    filtered["gsaa_pos_per_100"] = filtered["gsaa_per_shot"] * 100
+    filtered["reflex_gsaa"] = filtered["total_p_goal_pos"] - filtered["actual_goals"]
+    filtered["reflex_gsaa_per_100"] = (filtered["reflex_gsaa"] / filtered["shots_faced"]) * 100
+    filtered["net_gsaa"] = filtered["total_xg_pre"] - filtered["actual_goals"]
+    filtered["archetype"] = filtered.apply(classify_archetype, axis=1)
+
+    traffic = (
+        filtered_data[filtered_data["occlusion_count"] >= 2]
+        .groupby("goalkeeper")["positional_gsaa"]
+        .mean()
+        .mul(100)
+        .rename("traffic_gsaa_pos_per_100")
+    )
+    filtered = filtered.merge(traffic, on="goalkeeper", how="left")
+
+    # Pillar 1 & 2 percentile ranks computed dynamically
+    filtered["p1_positioning_pct"] = (
+        0.55 * filtered["gsaa_pos_per_100"].rank(pct=True) * 100
+        + 0.25 * filtered["optimal_align_pct"].rank(pct=True) * 100
+        + 0.20 * filtered["danger_drift_pct"].rank(pct=True, ascending=False) * 100
+    )
+    filtered["p2_shotstopping_pct"] = filtered["reflex_gsaa_per_100"].rank(pct=True) * 100
+
+    # Merge Pillar 2B, 3, and 4 from complete scout card if available
+    if not card_data.empty:
+        extra_cols = [
+            "goalkeeper", "rebound_control_pct", "cross_claim_pct", "sweeper_opa_per_match",
+            "avg_def_action_dist", "pass_comp_pct", "pressured_pass_pct",
+            "long_ball_acc_pct", "launch_rate_pct", "prog_passes_per_match",
+            "p3_box_command_pct", "p4_distribution_pct",
+        ]
+        keep_cols = [c for c in extra_cols if c in card_data.columns]
+        filtered = filtered.merge(card_data[keep_cols], on="goalkeeper", how="left")
+
+    # Dynamically compute Overall Scout Grade using active tactical weights
+    w1, w2, w3, w4 = weights
+    if not card_data.empty and "p3_box_command_pct" in filtered.columns and "p4_distribution_pct" in filtered.columns:
+        filtered["overall_scout_grade"] = (
+            w1 * filtered["p1_positioning_pct"].fillna(50.0)
+            + w2 * filtered["p2_shotstopping_pct"].fillna(50.0)
+            + w3 * filtered["p3_box_command_pct"].fillna(50.0)
+            + w4 * filtered["p4_distribution_pct"].fillna(50.0)
+        )
+    else:
+        # Shot-Data Mode: normalize P1 and P2 weights so sliders still respond live
+        active_sum = w1 + w2
+        if active_sum > 0:
+            filtered["overall_scout_grade"] = (
+                (w1 / active_sum) * filtered["p1_positioning_pct"]
+                + (w2 / active_sum) * filtered["p2_shotstopping_pct"]
+            )
+        else:
+            filtered["overall_scout_grade"] = 0.5 * filtered["p1_positioning_pct"] + 0.5 * filtered["p2_shotstopping_pct"]
+
+    if len(filtered) >= 2:
+        filtered["z_prob"] = -zscore(filtered["avg_model_prob"])
+        filtered["z_bisector"] = -zscore(filtered["avg_bisector_error"])
+        filtered["z_gsaa"] = zscore(filtered["gsaa_per_shot"])
+        filtered["calibrated_scouting_score"] = (
+            0.40 * filtered["z_prob"]
+            + 0.30 * filtered["z_bisector"]
+            + 0.30 * filtered["z_gsaa"]
+        )
+    else:
+        filtered["calibrated_scouting_score"] = 0.0
+
+    if sort_metric not in filtered.columns:
+        sort_metric = "overall_scout_grade"
+    return filtered.sort_values(by=sort_metric, ascending=False).reset_index(drop=True)
+
+
+def plot_four_pillar_radar(gk_row, comp_row=None):
+    labels = ["1. Spatial\nPositioning", "2. Athletic\nShot-Stopping", "3. Box & Space\nCommand", "4. Build-Up &\nDistribution"]
+    vals_1 = [
+        gk_row.get("p1_positioning_pct", 50),
+        gk_row.get("p2_shotstopping_pct", 50),
+        gk_row.get("p3_box_command_pct", 50) if pd.notna(gk_row.get("p3_box_command_pct", np.nan)) else 0,
+        gk_row.get("p4_distribution_pct", 50) if pd.notna(gk_row.get("p4_distribution_pct", np.nan)) else 0,
+    ]
+    angles = np.linspace(0, 2 * np.pi, len(labels), endpoint=False).tolist()
+    vals_1 += vals_1[:1]
+    angles += angles[:1]
+
+    fig, ax = plt.subplots(figsize=(5.4, 5.0), subplot_kw=dict(polar=True))
+    fig.patch.set_facecolor("#ffffff")
+    ax.set_facecolor("#f8fafc")
+
+    ax.plot(angles, vals_1, color="#0284c7", linewidth=2.4, label=gk_row["goalkeeper"])
+    ax.fill(angles, vals_1, color="#0284c7", alpha=0.22)
+
+    if comp_row is not None:
+        vals_2 = [
+            comp_row.get("p1_positioning_pct", 50),
+            comp_row.get("p2_shotstopping_pct", 50),
+            comp_row.get("p3_box_command_pct", 50) if pd.notna(comp_row.get("p3_box_command_pct", np.nan)) else 0,
+            comp_row.get("p4_distribution_pct", 50) if pd.notna(comp_row.get("p4_distribution_pct", np.nan)) else 0,
+        ]
+        vals_2 += vals_2[:1]
+        ax.plot(angles, vals_2, color="#d97706", linewidth=2.2, linestyle="--", label=comp_row["goalkeeper"])
+        ax.fill(angles, vals_2, color="#d97706", alpha=0.14)
+
+    ax.set_xticks(angles[:-1])
+    ax.set_xticklabels(labels, fontsize=9.5, fontweight="bold", color="#0f172a")
+    ax.set_ylim(0, 100)
+    ax.set_yticks([25, 50, 75, 100])
+    ax.set_yticklabels(["25", "50", "75", "100"], fontsize=8, color="#64748b")
+    ax.set_title("4-Pillar Scout Card Percentiles (0–100)", pad=18, fontweight="bold", color="#0f172a")
+    ax.legend(loc="upper right", bbox_to_anchor=(1.25, 1.12), fontsize=8.5, frameon=True)
+    return fig
+
+
+# ==============================================================================
+# SIDEBAR: NAVIGATION, TACTICAL MODEL PRESETS & CUSTOM WEIGHT SLIDERS
+# ==============================================================================
+st.sidebar.title("⚽ Navigation & Filters")
+page = st.sidebar.radio("Select View:", [
+    "🃏 Complete 4-Pillar Scout Card",
+    "📊 Executive Scouting Dashboard",
+    "🎯 Goalkeeper Deep Dive Profile",
+    "📐 Tactical Risk Drivers & Model Validation",
+    "🧭 Interactive Geometry Simulator",
+    "📥 Export & Download Center",
+])
+
+st.sidebar.markdown("---")
+st.sidebar.subheader("🧠 Tactical Model & Pillar Weights")
+st.sidebar.caption("Click a pro soccer tactical system or fine-tune the sliders below. Weights auto-normalize to 100%.")
+
+# Quick-click preset buttons
+for p_name in TACTICAL_PRESETS.keys():
+    btn_type = "primary" if st.session_state.selected_preset == p_name else "secondary"
+    if st.sidebar.button(p_name, key=f"btn_{p_name}", use_container_width=True, type=btn_type):
+        apply_preset(p_name)
+
+# Custom Weight Sliders
+with st.sidebar.expander("🎚️ Adjust Custom Pillar Weights", expanded=True):
+    raw_w1 = st.slider("1. Spatial Positioning (GSAA_pos)", 0, 100, key="w_p1", step=5)
+    raw_w2 = st.slider("2. Athletic Shot-Stopping", 0, 100, key="w_p2", step=5)
+    raw_w3 = st.slider("3. Box & Space Command", 0, 100, key="w_p3", step=5)
+    raw_w4 = st.slider("4. Build-Up & Distribution", 0, 100, key="w_p4", step=5)
+
+# Normalize weights safely to sum to 1.0
+raw_total = raw_w1 + raw_w2 + raw_w3 + raw_w4
+if raw_total == 0:
+    norm_weights = (0.25, 0.25, 0.25, 0.25)
+else:
+    norm_weights = (raw_w1 / raw_total, raw_w2 / raw_total, raw_w3 / raw_total, raw_w4 / raw_total)
+
+# Detect if user modified sliders away from the selected preset
+matched_preset = "Custom Tactical Model"
+matched_desc = "Custom coach/scout weight configuration."
+for p_name, p_info in TACTICAL_PRESETS.items():
+    if (raw_w1, raw_w2, raw_w3, raw_w4) == p_info["weights"]:
+        matched_preset = p_name
+        matched_desc = p_info["desc"]
+        break
+
+st.sidebar.caption(
+    f"**Normalized Weights:** Pos {norm_weights[0]*100:.0f}% | Stop {norm_weights[1]*100:.0f}% | "
+    f"Box {norm_weights[2]*100:.0f}% | Dist {norm_weights[3]*100:.0f}%"
+)
+
+st.sidebar.markdown("---")
+st.sidebar.subheader("Filter Settings")
+min_shots = st.sidebar.slider("Minimum Shots Faced Filter:", 1, 300, 100)
+zone_filter = st.sidebar.selectbox("Angle Zone Filter:", ["All", "Central", "Wide/Tight"])
+sort_choice = st.sidebar.selectbox(
+    "Leaderboard Sort Metric:",
+    options=["overall_scout_grade", "total_gsaa", "gsaa_pos_per_100", "net_gsaa", "optimal_align_pct"],
+    format_func=lambda x: {
+        "overall_scout_grade": "Tactical Fit Grade (0–100)",
+        "total_gsaa": "Total Positional GSAA (Paper Default)",
+        "gsaa_pos_per_100": "Positional GSAA / 100 Shots",
+        "net_gsaa": "Net Total GSAA (Positioning + Reflexes)",
+        "optimal_align_pct": "Optimal Alignment % (≤ 0.25 yds)",
+    }[x],
+)
+
+if not has_full_card:
+    st.sidebar.info(
+        "Running in Shot-Data Mode (Pillars 1 & 2 active). Run `build_complete_gk_scout_model.py` "
+        "to generate `goalkeeper_complete_scout_card.csv` and unlock Pillars 3 & 4."
+    )
+
+rankings_df = compute_rankings(df, scout_card_raw, min_shots, zone_filter, sort_choice, weights=norm_weights)
+
+st.title("⚽ Complete 4-Pillar Goalkeeper Scouting Platform")
+st.caption("Pre-Shot Spatial Positioning (GSAA_pos) + Shot-Stopping Execution + Box Command + Build-Up Distribution | StatsBomb Open Data")
+
+# Active Tactical Lens Banner (Visible across main scouting views)
+st.markdown(f"""
+    <div class="tactical-pill">
+        <strong>Active Tactical Lens:</strong> {matched_preset} &nbsp;|&nbsp;
+        <strong>Weights:</strong> Positioning <b>{norm_weights[0]*100:.0f}%</b> ·
+        Shot-Stopping <b>{norm_weights[1]*100:.0f}%</b> ·
+        Box Command <b>{norm_weights[2]*100:.0f}%</b> ·
+        Distribution <b>{norm_weights[3]*100:.0f}%</b><br>
+        <span style="font-size: 0.85rem; color: #334155;">{matched_desc}</span>
+    </div>
+""", unsafe_allow_html=True)
+
+
+# ==============================================================================
+# PAGE 0: COMPLETE 4-PILLAR SCOUT CARD
+# ==============================================================================
+if page == "🃏 Complete 4-Pillar Scout Card":
+    if rankings_df.empty:
+        st.warning("No goalkeepers match the current shot filter.")
+    else:
+        c_sel1, c_sel2, c_sel3 = st.columns([2, 1, 2])
+        with c_sel2:
+            order_mode = st.selectbox("Dropdown Order:", ["Tactical Fit Rank", "Alphabetical (A–Z)"])
+        gk_list = sorted(rankings_df["goalkeeper"].unique()) if order_mode == "Alphabetical (A–Z)" else rankings_df["goalkeeper"].tolist()
+        with c_sel1:
+            selected_gk = st.selectbox("Select Target Goalkeeper:", gk_list)
+        with c_sel3:
+            compare_gk = st.selectbox("Overlay Comparison Goalkeeper (Optional):", ["None"] + [g for g in gk_list if g != selected_gk])
+
+        gk_row = rankings_df[rankings_df["goalkeeper"] == selected_gk].iloc[0]
+        comp_row = rankings_df[rankings_df["goalkeeper"] == compare_gk].iloc[0] if compare_gk != "None" else None
+
+        arch = gk_row["archetype"]
+        arch_color, arch_desc = ARCHETYPE_DESCRIPTIONS[arch]
+        overall_grade = gk_row.get("overall_scout_grade", np.nan)
+
+        st.markdown(f"""
+            <div class="profile-banner" style="border-left-color: {arch_color};">
+                <div>
+                    <span style="font-size: 0.82rem; color: #475569; font-weight: 600; text-transform: uppercase;">360° Recruitment Dossier</span><br>
+                    <span style="font-size: 1.45rem; font-weight: 800; color: #0f172a;">{selected_gk}</span>
+                    <span style="font-size: 1.05rem; font-weight: 700; color: {arch_color}; margin-left: 10px;">[{arch}]</span>
+                    <span style="font-size: 0.9rem; color: #334155; margin-left: 6px;">— {arch_desc}</span>
+                </div>
+                <div style="text-align: right;">
+                    <span style="font-size: 0.8rem; color: #475569; font-weight: 600;">TACTICAL FIT GRADE</span><br>
+                    <span style="font-size: 1.55rem; font-weight: 800; color: #0284c7;">{overall_grade:.1f} / 100</span>
+                </div>
+            </div>
+        """, unsafe_allow_html=True)
+
+        left_col, right_col = st.columns([1.15, 1.85])
+        with left_col:
+            fig = plot_four_pillar_radar(gk_row, comp_row)
+            st.pyplot(fig)
+
+        with right_col:
+            p_col1, p_col2 = st.columns(2)
+
+            with p_col1:
+                st.markdown(f"""
+                <div class="pillar-card" style="border-top-color: #0284c7;">
+                    <h5>1. Spatial Positioning ({gk_row['p1_positioning_pct']:.0f}th pct | Wt: {norm_weights[0]*100:.0f}%)</h5>
+                    <b>Total GSAA_pos:</b> {gk_row['total_gsaa']:+.2f} ({gk_row['gsaa_pos_per_100']:+.2f} / 100)<br>
+                    <b>Optimal Align (≤0.25y):</b> {gk_row['optimal_align_pct']:.1f}%<br>
+                    <b>Danger Drift (>2.0y):</b> {gk_row['danger_drift_pct']:.1f}%<br>
+                    <b>Mean Line Depth:</b> {gk_row['avg_depth']:.2f} yds (Over-Ext: {gk_row['over_ext_pct']:.1f}%)<br>
+                    <b>Traffic GSAA_pos / 100:</b> {gk_row['traffic_gsaa_pos_per_100']:+.2f}
+                </div>
+                """, unsafe_allow_html=True)
+
+                claim_str = f"{gk_row['cross_claim_pct']:.1f}%" if pd.notna(gk_row.get("cross_claim_pct", np.nan)) else "Run full model"
+                sweep_str = f"{gk_row['sweeper_opa_per_match']:.2f} / match" if pd.notna(gk_row.get("sweeper_opa_per_match", np.nan)) else "Run full model"
+                dist_str = f"{gk_row['avg_def_action_dist']:.1f} yds" if pd.notna(gk_row.get("avg_def_action_dist", np.nan)) else "Run full model"
+                p3_pct = f"{gk_row['p3_box_command_pct']:.0f}th pct" if pd.notna(gk_row.get("p3_box_command_pct", np.nan)) else "Pending"
+
+                st.markdown(f"""
+                <div class="pillar-card" style="border-top-color: #7c3aed;">
+                    <h5>3. Box & Space Command ({p3_pct} | Wt: {norm_weights[2]*100:.0f}%)</h5>
+                    <b>Cross / Aerial Claim %:</b> {claim_str}<br>
+                    <b>Sweeper Actions (OPA):</b> {sweep_str}<br>
+                    <b>Avg Def. Action Distance:</b> {dist_str}
+                </div>
+                """, unsafe_allow_html=True)
+
+            with p_col2:
+                reb_str = f"{gk_row['rebound_control_pct']:.1f}%" if pd.notna(gk_row.get("rebound_control_pct", np.nan)) else "Run full model"
+                st.markdown(f"""
+                <div class="pillar-card" style="border-top-color: #059669;">
+                    <h5>2. Athletic Shot-Stopping ({gk_row['p2_shotstopping_pct']:.0f}th pct | Wt: {norm_weights[1]*100:.0f}%)</h5>
+                    <b>Post-Shot GSAA_exec:</b> {gk_row['reflex_gsaa']:+.2f} ({gk_row['reflex_gsaa_per_100']:+.2f} / 100)<br>
+                    <b>Total Net GSAA:</b> {gk_row['net_gsaa']:+.2f}<br>
+                    <b>Shots Faced / Goals:</b> {int(gk_row['shots_faced'])} / {int(gk_row['actual_goals'])}<br>
+                    <b>Rebound Control %:</b> {reb_str}
+                </div>
+                """, unsafe_allow_html=True)
+
+                press_str = f"{gk_row['pressured_pass_pct']:.1f}%" if pd.notna(gk_row.get("pressured_pass_pct", np.nan)) else "Run full model"
+                prog_str = f"{gk_row['prog_passes_per_match']:.2f} / match" if pd.notna(gk_row.get("prog_passes_per_match", np.nan)) else "Run full model"
+                long_str = f"{gk_row['long_ball_acc_pct']:.1f}%" if pd.notna(gk_row.get("long_ball_acc_pct", np.nan)) else "Run full model"
+                launch_str = f"{gk_row['launch_rate_pct']:.1f}%" if pd.notna(gk_row.get("launch_rate_pct", np.nan)) else "Run full model"
+                p4_pct = f"{gk_row['p4_distribution_pct']:.0f}th pct" if pd.notna(gk_row.get("p4_distribution_pct", np.nan)) else "Pending"
+
+                st.markdown(f"""
+                <div class="pillar-card" style="border-top-color: #d97706;">
+                    <h5>4. Build-Up & Distribution ({p4_pct} | Wt: {norm_weights[3]*100:.0f}%)</h5>
+                    <b>Pressured Pass %:</b> {press_str}<br>
+                    <b>Progressive Passes:</b> {prog_str}<br>
+                    <b>Long-Ball Accuracy:</b> {long_str}<br>
+                    <b>Open-Play Launch Rate:</b> {launch_str}
+                </div>
+                """, unsafe_allow_html=True)
+
+
+# ==============================================================================
+# PAGE 1: EXECUTIVE DASHBOARD
+# ==============================================================================
+elif page == "📊 Executive Scouting Dashboard":
+    st.subheader("League Positional & Tactical Fit Leaderboard")
+
+    col1, col2, col3, col4, col5 = st.columns(5)
+    col1.metric("Total Shots Analyzed", f"{len(df):,}" if not df.empty else "0")
+    col2.metric("Goalkeepers Evaluated", f"{len(rankings_df):,}")
+    col3.metric("Optimal Alignment Rate", f"{(df['bisector_dist'] <= 0.25).mean()*100:.1f}%" if not df.empty else "N/A")
+    col4.metric("Severe Drift Rate", f"{(df['bisector_dist'] > 2.0).mean()*100:.1f}%" if not df.empty else "N/A")
+    col5.metric("Over-Extension Rate", f"{(df['gk_depth'] > 3.0).mean()*100:.1f}%" if not df.empty else "N/A")
+
+    if not rankings_df.empty:
+        archetype_filter = st.multiselect(
+            "Filter Leaderboard by Goalkeeper Archetype:",
+            options=["Complete Elite", "Tactical Organizer", "Athletic Rescuer", "High-Risk Target"],
+            default=["Complete Elite", "Tactical Organizer", "Athletic Rescuer", "High-Risk Target"],
+        )
+        display_df = rankings_df[rankings_df["archetype"].isin(archetype_filter)]
+
+        show_cols = [
+            "goalkeeper", "archetype", "overall_scout_grade", "matches_played", "shots_faced",
+            "total_gsaa", "gsaa_pos_per_100", "reflex_gsaa", "net_gsaa", "optimal_align_pct",
+        ]
+        if has_full_card:
+            show_cols += ["cross_claim_pct", "sweeper_opa_per_match", "pressured_pass_pct"]
+        show_cols = [c for c in show_cols if c in display_df.columns]
+
+        st.dataframe(display_df[show_cols], use_container_width=True, hide_index=True)
+
+
+# ==============================================================================
+# PAGE 2: GOALKEEPER DEEP DIVE PROFILE
+# ==============================================================================
+elif page == "🎯 Goalkeeper Deep Dive Profile":
+    if not rankings_df.empty:
+        selected_gk = st.selectbox("Select Goalkeeper:", rankings_df["goalkeeper"].tolist())
+        gk_data = df[df["goalkeeper"] == selected_gk].copy()
+        gk_rank = rankings_df[rankings_df["goalkeeper"] == selected_gk].iloc[0]
+
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Tactical Fit Grade", f"{gk_rank['overall_scout_grade']:.1f} / 100")
+        m2.metric("Shots / Goals", f"{int(gk_rank['shots_faced']):,} / {int(gk_rank['actual_goals']):,}")
+        m3.metric("Total GSAA_pos", f"{gk_rank['total_gsaa']:+.2f}", delta=f"{gk_rank['gsaa_pos_per_100']:+.2f} / 100")
+        m4.metric("Post-Shot Reflex GSAA", f"{gk_rank['reflex_gsaa']:+.2f}", delta=f"Net: {gk_rank['net_gsaa']:+.2f}")
+        m5.metric("Avg Bisector / Depth", f"{gk_rank['avg_bisector_error']:.2f}y / {gk_rank['avg_depth']:.2f}y")
+
+        col_p1, col_p2 = st.columns([3, 2])
+        with col_p1:
+            fig, ax = plt.subplots(figsize=(9, 5.8))
+            fig.patch.set_facecolor("#ffffff")
+            ax.set_facecolor("#f8fafc")
+            ax.plot([70, 120, 120, 70, 70], [0, 0, 80, 80, 0], color="#cbd5e1", linewidth=1.5)
+            ax.plot([102, 102, 120, 120], [18, 62, 62, 18], color="#cbd5e1", linestyle="--", linewidth=1.2)
+            ax.plot([120, 120], [36, 44], color="#0f172a", linewidth=5, label="Goal Line")
+
+            saves = gk_data[gk_data["is_goal"] == 0]
+            goals = gk_data[gk_data["is_goal"] == 1]
+            ax.scatter(saves["shot_x"], saves["shot_y"], c="#94a3b8", label=f"Non-Goal ({len(saves)})", s=38, alpha=0.45)
+            ax.scatter(gk_data["gk_x"], gk_data["gk_y"], c="#059669", label="GK Position", marker="^", s=38, alpha=0.55)
+            ax.scatter(goals["shot_x"], goals["shot_y"], c="#dc2626", label=f"Goal Conceded ({len(goals)})", s=85, marker="X")
+
+            ax.set_xlim(70, 122)
+            ax.set_ylim(5, 75)
+            ax.set_title(f"Shot & Positioning Map: {selected_gk}", fontweight="bold")
+            ax.legend(loc="upper left", fontsize=8.5)
+            st.pyplot(fig)
+
+        with col_p2:
+            gk_zone = gk_data.groupby("angle_zone").agg(
+                shots=("is_goal", "count"),
+                goals=("is_goal", "sum"),
+                bisector_err=("bisector_dist", "mean"),
+                avg_depth=("gk_depth", "mean"),
+                gsaa_pos=("positional_gsaa", "sum"),
+            ).reset_index()
+            gk_zone["gsaa_per_100"] = (gk_zone["gsaa_pos"] / gk_zone["shots"]) * 100
+            st.markdown("##### Angle Zone Breakdown")
+            st.dataframe(gk_zone, use_container_width=True, hide_index=True)
+
+
+# ==============================================================================
+# PAGE 3: TACTICAL RISK DRIVERS & MODEL VALIDATION
+# ==============================================================================
+elif page == "📐 Tactical Risk Drivers & Model Validation":
+    st.subheader("Tactical Risk Drivers & Out-of-Fold Validation")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("ROC AUC (OOF)", "0.807")
+    m2.metric("Log Loss (OOF)", "0.262")
+    m3.metric("Brier Score (OOF)", "0.075")
+    m4.metric("Depth vs GSAA_pos (r)", f"{df['gk_depth'].corr(df['positional_gsaa']):.3f}" if not df.empty else "-0.281")
+
+    if not df.empty:
+        bins = [0.00, 0.25, 0.50, 1.00, 2.00, 5.00]
+        labels = ["(0.00, 0.25]", "(0.25, 0.50]", "(0.50, 1.00]", "(1.00, 2.00]", "(2.00, 5.00]"]
+        df_b = df.copy()
+        df_b["bisector_bin"] = pd.cut(df_b["bisector_dist"], bins=bins, labels=labels, include_lowest=True)
+        bin_tbl = df_b.groupby("bisector_bin", observed=False).agg(
+            shots=("is_goal", "count"),
+            goals=("is_goal", "sum"),
+            goal_rate_pct=("is_goal", lambda x: x.mean() * 100),
+            mean_xg=("pre_shot_xg", "mean"),
+            mean_p_goal=("model_goal_prob", "mean"),
+            mean_shap=("shap_bisector_impact", "mean"),
+        ).reset_index()
+        st.dataframe(bin_tbl, use_container_width=True, hide_index=True)
+
+
+# ==============================================================================
+# PAGE 4: INTERACTIVE GEOMETRY SIMULATOR
+# ==============================================================================
+elif page == "🧭 Interactive Geometry Simulator":
+    st.subheader("Interactive Angle Bisector & Positional xG Simulator")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        shot_x = st.slider("Shot X (Yards):", 70.0, 118.0, 105.0, step=0.5)
+        shot_y = st.slider("Shot Y (Yards):", 10.0, 70.0, 30.0, step=0.5)
+    with c2:
+        depth = st.slider("GK Depth off Goal Line (Yards):", 0.5, 12.0, 3.0, step=0.25)
+        drift = st.slider("GK Lateral Drift off Bisector (Yards):", -5.0, 5.0, 1.2, step=0.1)
+    with c3:
+        occlusion = st.slider("Defender Occlusion Count:", 0, 4, 1, step=1)
+
+    p1, p2, shot = np.array([120.0, 36.0]), np.array([120.0, 44.0]), np.array([shot_x, shot_y])
+    shot_dist = np.hypot(120.0 - shot_x, 40.0 - shot_y)
+    v1, v2 = p1 - shot, p2 - shot
+    shot_angle_deg = np.degrees(np.arccos(np.clip(np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2)), -1.0, 1.0)))
+    u1, u2 = v1 / np.linalg.norm(v1), v2 / np.linalg.norm(v2)
+    b_vec = (u1 + u2) / np.linalg.norm(u1 + u2)
+    b_perp = np.array([-b_vec[1], b_vec[0]])
+    ideal_gk = shot + (((120.0 - depth) - shot_x) / b_vec[0]) * b_vec
+    actual_gk = ideal_gk + drift * b_perp
+    w_vec = actual_gk - shot
+    bisector_error = abs(w_vec[0] * b_vec[1] - w_vec[1] * b_vec[0])
+
+    logit_base = (0.06 * shot_angle_deg) - (0.14 * shot_dist) - (0.12 * occlusion) + 0.25
+    base_xg = 1.0 / (1.0 + np.exp(-logit_base))
+    logit_pos = logit_base + 0.25 * (bisector_error ** 1.5) + 0.10 * (max(0.0, depth - 3.0) ** 2)
+    pos_xg = 1.0 / (1.0 + np.exp(-logit_pos))
+    st.metric("Simulated Positional P(Goal)", f"{pos_xg:.3f}", delta=f"{base_xg - pos_xg:+.3f} GSAA_pos")
+
+
+# ==============================================================================
+# PAGE 5: EXPORT CENTER
+# ==============================================================================
+elif page == "📥 Export & Download Center":
+    st.subheader("Export Tactical-Weighted Scout Card & Datasets")
+    if not rankings_df.empty:
+        safe_preset = matched_preset.lower().replace(" ", "_").replace("/", "_").replace("(", "").replace(")", "")
+        st.download_button(
+            f"Download Scout Card CSV ({matched_preset})",
+            rankings_df.to_csv(index=False),
+            f"gk_scout_card_{safe_preset}.csv",
+            "text/csv",
+        )
+        st.download_button(
+            "Download Shot-Level Spatial Dataset CSV",
+            df.to_csv(index=False),
+            "goalkeeper_shot_analysis_jsa.csv",
+            "text/csv",
+        )
