@@ -88,6 +88,15 @@ st.markdown("""
         font-weight: 700;
         margin-top: 4px;
     }
+    .radar-legend-tag {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 0.75rem;
+        font-weight: 700;
+        margin-left: 8px;
+        vertical-align: middle;
+    }
     </style>
 """, unsafe_allow_html=True)
 
@@ -349,6 +358,108 @@ def compute_rankings(
     return filtered.sort_values(by=sort_metric, ascending=False).reset_index(drop=True)
 
 
+def render_gk_dossier_banner(row, role_tag="360° Recruitment Dossier", radar_badge=None, compact=False):
+    arch = row["archetype"]
+    arch_color, arch_desc = ARCHETYPE_DESCRIPTIONS[arch]
+    overall_grade = row.get("overall_scout_grade", np.nan)
+    rel_label, rel_bg, rel_fg = get_reliability_badge(int(row["shots_faced"]))
+
+    badge_html = ""
+    if radar_badge is not None:
+        badge_text, badge_bg, badge_fg = radar_badge
+        badge_html = (
+            f'<span class="radar-legend-tag" style="background-color: {badge_bg}; color: {badge_fg};">'
+            f"{badge_text}</span>"
+        )
+
+    desc_html = (
+        f'<div style="font-size: 0.86rem; color: #334155; margin-top: 4px;">{arch_desc}</div>'
+        if compact
+        else f'<span style="font-size: 0.9rem; color: #334155; margin-left: 6px;">— {arch_desc}</span>'
+    )
+
+    st.markdown(f"""
+        <div class="profile-banner" style="border-left-color: {arch_color};">
+            <div style="flex: 1 1 240px;">
+                <span style="font-size: 0.80rem; color: #475569; font-weight: 600; text-transform: uppercase;">{role_tag}</span>{badge_html}<br>
+                <span style="font-size: 1.40rem; font-weight: 800; color: #0f172a;">{row['goalkeeper']}</span>
+                <span style="font-size: 1.00rem; font-weight: 700; color: {arch_color}; margin-left: 8px;">[{arch}]</span>
+                {desc_html}
+            </div>
+            <div style="text-align: right;">
+                <span style="font-size: 0.78rem; color: #475569; font-weight: 600;">TACTICAL FIT GRADE</span><br>
+                <span style="font-size: 1.50rem; font-weight: 800; color: #0284c7;">{overall_grade:.1f} / 100</span><br>
+                <span class="reliability-badge" style="background-color: {rel_bg}; color: {rel_fg};">
+                    {rel_label} · {int(row['shots_faced'])} shots
+                </span>
+            </div>
+        </div>
+    """, unsafe_allow_html=True)
+
+
+def render_four_pillar_cards(row, weights, stacked=False):
+    traffic_val = row.get("traffic_gsaa_pos_per_100", np.nan)
+    traffic_str = f"{traffic_val:+.2f}" if pd.notna(traffic_val) else "N/A (0 occluded shots)"
+    p1_html = f"""
+    <div class="pillar-card" style="border-top-color: #0284c7;">
+        <h5>1. Spatial Positioning ({row['p1_positioning_pct']:.0f}th pct | Wt: {weights[0]*100:.0f}%)</h5>
+        <b>Total GSAA_pos:</b> {row['total_gsaa']:+.2f} ({row['gsaa_pos_per_100']:+.2f} / 100)<br>
+        <b>Optimal Align (≤0.25y):</b> {row['optimal_align_pct']:.1f}%<br>
+        <b>Danger Drift (>2.0y):</b> {row['danger_drift_pct']:.1f}%<br>
+        <b>Mean Line Depth:</b> {row['avg_depth']:.2f} yds (Over-Ext: {row['over_ext_pct']:.1f}%)<br>
+        <b>Traffic GSAA_pos / 100:</b> {traffic_str}
+    </div>
+    """
+
+    reb_str = f"{row['rebound_control_pct']:.1f}%" if pd.notna(row.get("rebound_control_pct", np.nan)) else "Run full model"
+    p2_html = f"""
+    <div class="pillar-card" style="border-top-color: #059669;">
+        <h5>2. Athletic Shot-Stopping ({row['p2_shotstopping_pct']:.0f}th pct | Wt: {weights[1]*100:.0f}%)</h5>
+        <b>Post-Shot GSAA_exec:</b> {row['reflex_gsaa']:+.2f} ({row['reflex_gsaa_per_100']:+.2f} / 100)<br>
+        <b>Total Net GSAA:</b> {row['net_gsaa']:+.2f}<br>
+        <b>Shots Faced / Goals:</b> {int(row['shots_faced'])} / {int(row['actual_goals'])}<br>
+        <b>Rebound Control %:</b> {reb_str}
+    </div>
+    """
+
+    claim_str = f"{row['cross_claim_pct']:.1f}%" if pd.notna(row.get("cross_claim_pct", np.nan)) else "Run full model"
+    sweep_str = f"{row['sweeper_opa_per_match']:.2f} / match" if pd.notna(row.get("sweeper_opa_per_match", np.nan)) else "Run full model"
+    dist_str = f"{row['avg_def_action_dist']:.1f} yds" if pd.notna(row.get("avg_def_action_dist", np.nan)) else "Run full model"
+    p3_pct = f"{row['p3_box_command_pct']:.0f}th pct" if pd.notna(row.get("p3_box_command_pct", np.nan)) else "Pending"
+    p3_html = f"""
+    <div class="pillar-card" style="border-top-color: #7c3aed;">
+        <h5>3. Box & Space Command ({p3_pct} | Wt: {weights[2]*100:.0f}%)</h5>
+        <b>Cross / Aerial Claim %:</b> {claim_str}<br>
+        <b>Sweeper Actions (OPA):</b> {sweep_str}<br>
+        <b>Avg Def. Action Distance:</b> {dist_str}
+    </div>
+    """
+
+    press_str = f"{row['pressured_pass_pct']:.1f}%" if pd.notna(row.get("pressured_pass_pct", np.nan)) else "Run full model"
+    prog_str = f"{row['prog_passes_per_match']:.2f} / match" if pd.notna(row.get("prog_passes_per_match", np.nan)) else "Run full model"
+    long_str = f"{row['long_ball_acc_pct']:.1f}%" if pd.notna(row.get("long_ball_acc_pct", np.nan)) else "Run full model"
+    launch_str = f"{row['launch_rate_pct']:.1f}%" if pd.notna(row.get("launch_rate_pct", np.nan)) else "Run full model"
+    p4_pct = f"{row['p4_distribution_pct']:.0f}th pct" if pd.notna(row.get("p4_distribution_pct", np.nan)) else "Pending"
+    p4_html = f"""
+    <div class="pillar-card" style="border-top-color: #d97706;">
+        <h5>4. Build-Up & Distribution ({p4_pct} | Wt: {weights[3]*100:.0f}%)</h5>
+        <b>Pressured Pass %:</b> {press_str}<br>
+        <b>Progressive Passes:</b> {prog_str}<br>
+        <b>Long-Ball Accuracy:</b> {long_str}<br>
+        <b>Open-Play Launch Rate:</b> {launch_str}
+    </div>
+    """
+
+    if stacked:
+        st.markdown(p1_html + p2_html + p3_html + p4_html, unsafe_allow_html=True)
+    else:
+        p_col1, p_col2 = st.columns(2)
+        with p_col1:
+            st.markdown(p1_html + p3_html, unsafe_allow_html=True)
+        with p_col2:
+            st.markdown(p2_html + p4_html, unsafe_allow_html=True)
+
+
 def plot_four_pillar_radar(gk_row, comp_row=None):
     labels = ["1. Spatial\nPositioning", "2. Athletic\nShot-Stopping", "3. Box & Space\nCommand", "4. Build-Up &\nDistribution"]
     vals_1 = [
@@ -586,7 +697,7 @@ def plot_geometry_simulator(
 # ==============================================================================
 st.sidebar.title("⚽ Navigation & Filters")
 page = st.sidebar.radio("Select View:", [
-    "🃏 Complete 4-Pillar Scout Card",
+    "🃏 Scout Card",
     "📊 Executive Scouting Dashboard",
     "🎯 Goalkeeper Deep Dive Profile",
     "📐 Tactical Risk Drivers & Model Validation",
@@ -687,7 +798,7 @@ rankings_df = compute_rankings(
     use_eb_shrinkage=use_eb_shrinkage,
 )
 
-st.title("⚽ Complete 4-Pillar Goalkeeper Scouting Platform")
+st.title("⚽ Goalkeeper Scouting Platform")
 st.caption("Pre-Shot Spatial Positioning (GSAA_pos) + Shot-Stopping Execution + Box Command + Build-Up Distribution | StatsBomb Open Data")
 
 # Active Tactical Lens Banner (Visible across main scouting views)
@@ -722,92 +833,47 @@ if page == "🃏 Complete 4-Pillar Scout Card":
         gk_row = rankings_df[rankings_df["goalkeeper"] == selected_gk].iloc[0]
         comp_row = rankings_df[rankings_df["goalkeeper"] == compare_gk].iloc[0] if compare_gk != "None" else None
 
-        arch = gk_row["archetype"]
-        arch_color, arch_desc = ARCHETYPE_DESCRIPTIONS[arch]
-        overall_grade = gk_row.get("overall_scout_grade", np.nan)
-        rel_label, rel_bg, rel_fg = get_reliability_badge(int(gk_row["shots_faced"]))
+        # Split-Screen Comparison Mode when a second goalkeeper is selected
+        if comp_row is not None:
+            split_left, split_right = st.columns(2, gap="large")
 
-        st.markdown(f"""
-            <div class="profile-banner" style="border-left-color: {arch_color};">
-                <div>
-                    <span style="font-size: 0.82rem; color: #475569; font-weight: 600; text-transform: uppercase;">360° Recruitment Dossier</span><br>
-                    <span style="font-size: 1.45rem; font-weight: 800; color: #0f172a;">{selected_gk}</span>
-                    <span style="font-size: 1.05rem; font-weight: 700; color: {arch_color}; margin-left: 10px;">[{arch}]</span>
-                    <span style="font-size: 0.9rem; color: #334155; margin-left: 6px;">— {arch_desc}</span>
-                </div>
-                <div style="text-align: right;">
-                    <span style="font-size: 0.8rem; color: #475569; font-weight: 600;">TACTICAL FIT GRADE</span><br>
-                    <span style="font-size: 1.55rem; font-weight: 800; color: #0284c7;">{overall_grade:.1f} / 100</span><br>
-                    <span class="reliability-badge" style="background-color: {rel_bg}; color: {rel_fg};">
-                        {rel_label} · {int(gk_row['shots_faced'])} shots
-                    </span>
-                </div>
-            </div>
-        """, unsafe_allow_html=True)
+            with split_left:
+                render_gk_dossier_banner(
+                    gk_row,
+                    role_tag="Target Goalkeeper · 360° Dossier",
+                    radar_badge=("Blue Solid", "#e0f2fe", "#0369a1"),
+                    compact=True,
+                )
+                render_four_pillar_cards(gk_row, norm_weights, stacked=True)
 
-        left_col, right_col = st.columns([1.15, 1.85])
-        with left_col:
-            fig = plot_four_pillar_radar(gk_row, comp_row)
-            st.pyplot(fig)
+            with split_right:
+                render_gk_dossier_banner(
+                    comp_row,
+                    role_tag="Comparison Goalkeeper · 360° Dossier",
+                    radar_badge=("Amber Dashed", "#fef3c7", "#b45309"),
+                    compact=True,
+                )
+                render_four_pillar_cards(comp_row, norm_weights, stacked=True)
 
-        with right_col:
-            p_col1, p_col2 = st.columns(2)
+            st.markdown("---")
+            _, center_radar_col, _ = st.columns([1, 1.35, 1])
+            with center_radar_col:
+                fig = plot_four_pillar_radar(gk_row, comp_row)
+                st.pyplot(fig, width="stretch")
+                plt.close(fig)
 
-            with p_col1:
-                traffic_val = gk_row.get("traffic_gsaa_pos_per_100", np.nan)
-                traffic_str = f"{traffic_val:+.2f}" if pd.notna(traffic_val) else "N/A (0 occluded shots)"
-                st.markdown(f"""
-                <div class="pillar-card" style="border-top-color: #0284c7;">
-                    <h5>1. Spatial Positioning ({gk_row['p1_positioning_pct']:.0f}th pct | Wt: {norm_weights[0]*100:.0f}%)</h5>
-                    <b>Total GSAA_pos:</b> {gk_row['total_gsaa']:+.2f} ({gk_row['gsaa_pos_per_100']:+.2f} / 100)<br>
-                    <b>Optimal Align (≤0.25y):</b> {gk_row['optimal_align_pct']:.1f}%<br>
-                    <b>Danger Drift (>2.0y):</b> {gk_row['danger_drift_pct']:.1f}%<br>
-                    <b>Mean Line Depth:</b> {gk_row['avg_depth']:.2f} yds (Over-Ext: {gk_row['over_ext_pct']:.1f}%)<br>
-                    <b>Traffic GSAA_pos / 100:</b> {traffic_str}
-                </div>
-                """, unsafe_allow_html=True)
+        # Standard Single-Goalkeeper Mode when no comparison goalkeeper is selected
+        else:
+            render_gk_dossier_banner(gk_row, role_tag="360° Recruitment Dossier", compact=False)
 
-                claim_str = f"{gk_row['cross_claim_pct']:.1f}%" if pd.notna(gk_row.get("cross_claim_pct", np.nan)) else "Run full model"
-                sweep_str = f"{gk_row['sweeper_opa_per_match']:.2f} / match" if pd.notna(gk_row.get("sweeper_opa_per_match", np.nan)) else "Run full model"
-                dist_str = f"{gk_row['avg_def_action_dist']:.1f} yds" if pd.notna(gk_row.get("avg_def_action_dist", np.nan)) else "Run full model"
-                p3_pct = f"{gk_row['p3_box_command_pct']:.0f}th pct" if pd.notna(gk_row.get("p3_box_command_pct", np.nan)) else "Pending"
+            left_col, right_col = st.columns([1.15, 1.85])
+            with left_col:
+                fig = plot_four_pillar_radar(gk_row, None)
+                st.pyplot(fig, width="stretch")
+                plt.close(fig)
 
-                st.markdown(f"""
-                <div class="pillar-card" style="border-top-color: #7c3aed;">
-                    <h5>3. Box & Space Command ({p3_pct} | Wt: {norm_weights[2]*100:.0f}%)</h5>
-                    <b>Cross / Aerial Claim %:</b> {claim_str}<br>
-                    <b>Sweeper Actions (OPA):</b> {sweep_str}<br>
-                    <b>Avg Def. Action Distance:</b> {dist_str}
-                </div>
-                """, unsafe_allow_html=True)
-
-            with p_col2:
-                reb_str = f"{gk_row['rebound_control_pct']:.1f}%" if pd.notna(gk_row.get("rebound_control_pct", np.nan)) else "Run full model"
-                st.markdown(f"""
-                <div class="pillar-card" style="border-top-color: #059669;">
-                    <h5>2. Athletic Shot-Stopping ({gk_row['p2_shotstopping_pct']:.0f}th pct | Wt: {norm_weights[1]*100:.0f}%)</h5>
-                    <b>Post-Shot GSAA_exec:</b> {gk_row['reflex_gsaa']:+.2f} ({gk_row['reflex_gsaa_per_100']:+.2f} / 100)<br>
-                    <b>Total Net GSAA:</b> {gk_row['net_gsaa']:+.2f}<br>
-                    <b>Shots Faced / Goals:</b> {int(gk_row['shots_faced'])} / {int(gk_row['actual_goals'])}<br>
-                    <b>Rebound Control %:</b> {reb_str}
-                </div>
-                """, unsafe_allow_html=True)
-
-                press_str = f"{gk_row['pressured_pass_pct']:.1f}%" if pd.notna(gk_row.get("pressured_pass_pct", np.nan)) else "Run full model"
-                prog_str = f"{gk_row['prog_passes_per_match']:.2f} / match" if pd.notna(gk_row.get("prog_passes_per_match", np.nan)) else "Run full model"
-                long_str = f"{gk_row['long_ball_acc_pct']:.1f}%" if pd.notna(gk_row.get("long_ball_acc_pct", np.nan)) else "Run full model"
-                launch_str = f"{gk_row['launch_rate_pct']:.1f}%" if pd.notna(gk_row.get("launch_rate_pct", np.nan)) else "Run full model"
-                p4_pct = f"{gk_row['p4_distribution_pct']:.0f}th pct" if pd.notna(gk_row.get("p4_distribution_pct", np.nan)) else "Pending"
-
-                st.markdown(f"""
-                <div class="pillar-card" style="border-top-color: #d97706;">
-                    <h5>4. Build-Up & Distribution ({p4_pct} | Wt: {norm_weights[3]*100:.0f}%)</h5>
-                    <b>Pressured Pass %:</b> {press_str}<br>
-                    <b>Progressive Passes:</b> {prog_str}<br>
-                    <b>Long-Ball Accuracy:</b> {long_str}<br>
-                    <b>Open-Play Launch Rate:</b> {launch_str}
-                </div>
-                """, unsafe_allow_html=True)
+            with right_col:
+                render_four_pillar_cards(gk_row, norm_weights, stacked=False)
 
 
 # ==============================================================================
@@ -957,9 +1023,93 @@ elif page == "🧭 Interactive Geometry Simulator":
 
     logit_base = (0.06 * shot_angle_deg) - (0.14 * shot_dist) - (0.12 * occlusion) + 0.25
     base_xg = 1.0 / (1.0 + np.exp(-logit_base))
-    logit_pos = logit_base + 0.25 * (bisector_error ** 1.5) + 0.10 * (max(0.0, depth - 3.0) ** 2)
+
+    drift_pen = 0.25 * (bisector_error ** 1.5)
+    depth_pen = 0.10 * (max(0.0, depth - 3.0) ** 2)
+    logit_pos = logit_base + drift_pen + depth_pen
     pos_xg = 1.0 / (1.0 + np.exp(-logit_pos))
-    st.metric("Simulated Positional P(Goal)", f"{pos_xg:.3f}", delta=f"{base_xg - pos_xg:+.3f} GSAA_pos")
+
+    # Isolated component impacts & geometric coverage benchmarks
+    xg_drift_only = 1.0 / (1.0 + np.exp(-(logit_base + drift_pen)))
+    xg_depth_only = 1.0 / (1.0 + np.exp(-(logit_base + depth_pen)))
+    gsaa_pos = base_xg - pos_xg
+    gsaa_pos_100 = gsaa_pos * 100.0
+    risk_ratio = pos_xg / max(base_xg, 1e-6)
+
+    gk_dist_from_shooter = max(np.dot(ideal_gk - shot, b_vec), 0.5)
+    cone_half_width = gk_dist_from_shooter * np.tan(np.radians(shot_angle_deg / 2.0))
+    cone_full_width = 2.0 * cone_half_width
+    gk_reach_half = 1.35  # ~2.7-yard lateral dive span
+
+    def calc_cone_coverage(lat_offset):
+        c_left = max(-cone_half_width, lat_offset - gk_reach_half)
+        c_right = min(cone_half_width, lat_offset + gk_reach_half)
+        return min(100.0, (max(0.0, c_right - c_left) / max(cone_full_width, 1e-6)) * 100.0)
+
+    cov_actual = calc_cone_coverage(drift)
+    cov_optimal = calc_cone_coverage(0.0)
+    cov_diff = cov_actual - cov_optimal
+
+    if bisector_error <= 0.25:
+        align_tier = "Optimal Zone (≤0.25y)"
+        align_delta_color = "normal"
+    elif bisector_error <= 2.0:
+        align_tier = "Moderate Drift (0.25–2.0y)"
+        align_delta_color = "off"
+    else:
+        align_tier = "Severe Drift (>2.0y)"
+        align_delta_color = "inverse"
+
+    # Row 1: Core Probability & Positioning Benchmarks
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric(
+        "Baseline Pre-Shot xG",
+        f"{base_xg:.3f}",
+        delta="Optimal Bisector (0.00y)",
+        delta_color="off",
+    )
+    m2.metric(
+        "Simulated Positional P(Goal)",
+        f"{pos_xg:.3f}",
+        delta=f"{gsaa_pos:+.3f} GSAA_pos",
+    )
+    m3.metric(
+        "Positional GSAA / 100 Shots",
+        f"{gsaa_pos_100:+.1f}",
+        delta=f"{risk_ratio:.2f}x baseline xG",
+    )
+    m4.metric(
+        "Bisector Alignment Error",
+        f"{bisector_error:.2f} yds",
+        delta=align_tier,
+        delta_color=align_delta_color,
+    )
+    m5.metric(
+        "Effective Cone Coverage",
+        f"{cov_actual:.1f}%",
+        delta=f"{cov_diff:+.1f}% vs. bisector",
+    )
+
+    # Row 2: Risk Decomposition & Shot Context
+    d1, d2, d3 = st.columns(3)
+    d1.metric(
+        "Lateral Drift xG Impact",
+        f"{(xg_drift_only - base_xg)*100:+.1f} pp",
+        delta=f"Drift: {drift:+.2f} yds",
+        delta_color="inverse" if abs(drift) > 0.25 else "off",
+    )
+    d2.metric(
+        "Line Depth xG Impact",
+        f"{(xg_depth_only - base_xg)*100:+.1f} pp",
+        delta=f"Depth: {depth:.2f} yds (Opt ≤3.0y)",
+        delta_color="inverse" if depth > 3.0 else "off",
+    )
+    d3.metric(
+        "Shot Angle / Distance",
+        f"{shot_angle_deg:.1f}° / {shot_dist:.1f} yds",
+        delta=f"Occlusion: {occlusion} defender(s)",
+        delta_color="off",
+    )
 
     fig_sim = plot_geometry_simulator(
         shot_x=shot_x,
